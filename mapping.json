@@ -1,0 +1,12 @@
+{
+  "version": 2, "ipc_bytes": 8388608,
+  "epoch_ns": 946684800000000000, "epoch_days": 10957,
+  "profiles": ["analytical", "exact"],
+  "columns": {
+    "1": ["bool", "uint8"], "6": ["int32", "int32"],
+    "7": ["int64", "int64"], "9": ["float64", "uint64"],
+    "11": ["utf8", "binary"], "12": ["timestamp[ns, UTC]", "int64"],
+    "14": ["date32", "int32"]
+  },
+  "outcomes": ["confirmed", "rejected", "unknown", "not_sent"]
+}

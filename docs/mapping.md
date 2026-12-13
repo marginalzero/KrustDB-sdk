@@ -1,0 +1,10 @@
+# Interchange contract
+
+The SDK targets direct, synchronous q IPC. Plain TCP is loopback-only. A client limits both ordinary and expanded frames to 8 MiB. A reply is an acknowledgement, with durability determined by the server configuration. No write retries, multi-batch transactions, database snapshots or automatic restoration of constraints are assumed.
+
+[mapping.json](../mapping.json) lists the two Arrow representations for each supported q column tag in analytical, exact order. The scope is flat, unkeyed tables with distinct UTF-8 names. Preserve raw IPC bytes for other shapes. q IPC may have resolved source enumerations to symbols before transmission.
+
+* Analytical mode assumes UTC for timestamps and uses the Unix epoch, adding 946684800000000000 ns or 10957 days after classifying q sentinels. Both directions check overflow. Integer and temporal minima become nulls. Reject the two integer infinity encodings (minimum plus one and maximum). q NaNs become nulls, finite values and IEEE infinities keep their value. Reject unmasked input NaNs. Empty q symbols become nulls. Reject empty non-null strings, embedded NUL or invalid UTF-8. Boolean columns have no independent q null.
+* Exact mode preserves raw q ticks, date offsets, integer codes, floating-point bits and symbol bytes. No Arrow nulls. Matching version, profile and per-field tag metadata are mandatory. Never pass raw ticks to a Unix timestamp function. No automatic lossy conversion.
+* Schema metadata includes q.mapping, q.profile, q.keys and q.attribute. Fields include q.tag and q.attribute. Attributes describe the source. Inserting a batch into an existing table does not restore its indexes or keys. Supply an explicit target when a dataframe drops metadata. Version 1 Studio exports use analytical semantics for supported fields.
+* Input follows the target's ordered names and types. Project away unrelated file columns explicitly. Use symbols only for bounded vocabularies because q interns them. A bulk write reports the confirmed prefix, any unconfirmed batch and the untouched tail. Stop on uncertainty and reconcile on the server before resubmitting.
