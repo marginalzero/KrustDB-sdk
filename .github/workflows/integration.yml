@@ -1,0 +1,49 @@
+name: SDK integration
+on:
+  pull_request:
+    branches: [master]
+    types: [opened, reopened, synchronize, ready_for_review]
+permissions: {}
+concurrency:
+  group: sdk-integration-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+jobs:
+  integration:
+    name: SDK integration
+    if: github.event.pull_request.user.login == 'hjoncour' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Request and await checks for this revision
+        env:
+          GH_TOKEN: ${{ secrets.SDK_TEST_DISPATCH }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_ACTOR" == hjoncour && "$GITHUB_TRIGGERING_ACTOR" == hjoncour ]] || exit 1
+          [[ -n "$GH_TOKEN" ]] || { echo "::error::Configure SDK_TEST_DISPATCH"; exit 1; }
+          api="repos/marginalzero/test-sdk/actions"
+          id=$(gh api --method POST -H 'X-GitHub-Api-Version: 2026-03-10' \
+            "$api/workflows/qualify.yml/dispatches" -f ref=master \
+            -f "inputs[pr]=$NUMBER" -f "inputs[sha]=$HEAD_SHA" --jq .workflow_run_id)
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::No run ID returned"; exit 1; }
+          echo "Checking SDK revision $HEAD_SHA"
+          failures=0
+          for i in {1..180}; do
+            if result=$(gh api "$api/runs/$id" --jq '.conclusion // "pending"'); then
+              failures=0
+              case "$result" in
+                success) echo "Integration passed"; exit 0 ;;
+                pending) ;;
+                *) echo "::error::Integration did not pass. Review the qualification run."; exit 1 ;;
+              esac
+            else
+              failures=$((failures+1))
+              [[ "$failures" -lt 4 ]] || exit 1
+            fi
+            sleep 15
+          done
+          echo "::error::Timed out waiting for integration"
+          exit 1
