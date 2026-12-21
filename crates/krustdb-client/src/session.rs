@@ -26,7 +26,7 @@ pub struct Session {
 }
 impl Session {
     pub fn connect(addr: SocketAddr, timeout: Duration) -> Result<Self, Error> {
-        Self::local(addr, timeout, b"studio")
+        Self::local(addr, timeout, b"krustdb")
     }
     pub fn local(addr: SocketAddr, timeout: Duration, identity: &[u8]) -> Result<Self, Error> {
         if !addr.ip().is_loopback() {
@@ -136,7 +136,7 @@ impl Session {
             ),
         }
     }
-    pub(crate) fn interrupt(&self) -> Result<TcpStream, Error> {
+    pub fn interrupt(&self) -> Result<TcpStream, Error> {
         Ok(self
             .socket
             .as_ref()
@@ -150,13 +150,37 @@ impl Session {
             .ok_or(Error::Configuration)?;
         self.run(q, deadline, |_| Ok(())).map(|(value, _)| value)
     }
+    /// On an interrupted exchange the server may have applied the request.
+    /// Never replay it automatically.
+    pub fn request(&mut self, value: &Value) -> Result<Value, Error> {
+        let body = value.encode();
+        Value::read(&body, true, self.capability)?;
+        let deadline = Instant::now()
+            .checked_add(self.timeout)
+            .ok_or(Error::Configuration)?;
+        self.exchange(&body, deadline, |_| Ok(())).map(|v| v.0)
+    }
     pub(crate) fn run(
         &mut self,
         q: &[u8],
         deadline: Instant,
-        mut emit: impl FnMut(Value) -> Result<(), Error>,
+        emit: impl FnMut(Value) -> Result<(), Error>,
     ) -> Result<(Value, usize), Error> {
         if q.len() > LIMIT - 14 {
+            return Err(Error::Limit);
+        }
+        let mut body = vec![10, 0];
+        body.extend((q.len() as u32).to_le_bytes());
+        body.extend(q);
+        self.exchange(&body, deadline, emit)
+    }
+    fn exchange(
+        &mut self,
+        body: &[u8],
+        deadline: Instant,
+        mut emit: impl FnMut(Value) -> Result<(), Error>,
+    ) -> Result<(Value, usize), Error> {
+        if body.len() > LIMIT - 8 {
             return Err(Error::Limit);
         }
         let mut wire = Timed {
@@ -166,10 +190,8 @@ impl Session {
         };
         let result = (|| {
             let mut request = vec![1, 1, 0, 0];
-            request.extend((q.len() as u32 + 14).to_le_bytes());
-            request.extend([10, 0]);
-            request.extend((q.len() as u32).to_le_bytes());
-            request.extend(q);
+            request.extend((body.len() as u32 + 8).to_le_bytes());
+            request.extend(body);
 
             wire.send(&request)?;
             loop {
@@ -181,10 +203,16 @@ impl Session {
                 }
             }
         })();
-        if !matches!(result, Ok(_) | Err(Error::Q(_) | Error::Unsupported(_))) {
+        if !matches!(result, Ok(_) | Err(Error::Q(_))) {
             let _ = self.close();
         }
-        result
+        result.map_err(|e| {
+            if matches!(e, Error::Q(_)) {
+                e
+            } else {
+                Error::Unknown
+            }
+        })
     }
 }
 struct Timed<'a> {
