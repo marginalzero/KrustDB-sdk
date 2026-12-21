@@ -49,6 +49,16 @@ class Value:
     def to_arrow(self, *, exact=False):
         return pa.Table.from_batches([_native.batch(self.raw, exact)])
 
+    def to_pandas(self):
+        import pandas as pd
+
+        return self.to_arrow().to_pandas(types_mapper=pd.ArrowDtype)
+
+    def to_polars(self):
+        import polars as pl
+
+        return pl.from_arrow(self.to_arrow(), rechunk=False)
+
     def reader(self, *, exact=False, batch_rows=65536):
         return self.to_arrow(exact=exact).to_reader(max_chunksize=batch_rows)
 
@@ -73,7 +83,27 @@ class Schema:
         return Value(_native.encode(batch, self.template.raw, exact))
 
 
+def _normalize(batch):
+    # Decode chunk-local dictionaries and normalize string offset widths only.
+    for i, field in enumerate(batch.schema):
+        kind = field.type
+        if pa.types.is_dictionary(kind):
+            kind = kind.value_type
+        if pa.types.is_large_string(kind) or pa.types.is_string_view(kind):
+            kind = pa.string()
+        if kind != field.type:
+            batch = batch.set_column(
+                i, field.with_type(kind), batch.column(i).cast(kind, safe=True)
+            )
+    return batch
+
+
 def _batch(source):
+    module = type(source).__module__.split(".")[0]
+    if module == "pandas":
+        source = pa.Table.from_pandas(source, preserve_index=False)
+    elif module == "polars":
+        source = source.to_arrow()
     if isinstance(source, pa.RecordBatch):
         return source
     if isinstance(source, pa.Table):
@@ -127,7 +157,7 @@ class Connection:
     def insert(self, table, source, *, exact=False):
         """Insert one bounded batch. No automatic replay on an unknown outcome."""
         schema = self.schema(table)
-        value = schema.encode(_batch(source), exact=exact)
+        value = schema.encode(_normalize(_batch(source)), exact=exact)
         return self.call("insert", Value.symbol(table), value)
 
 
