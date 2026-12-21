@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import pyarrow as pa
 
-from . import _native
+from . import _native, files
 from ._native import QError as QError, UnknownOutcome as UnknownOutcome
 
 FRAME_BYTES = 8 * 1024 * 1024
@@ -48,6 +48,19 @@ class Value:
 
     def to_arrow(self, *, exact=False):
         return pa.Table.from_batches([_native.batch(self.raw, exact)])
+
+    def to_parquet(self, path, *, exact=False, overwrite=False):
+        files.export(
+            self.to_arrow(exact=exact), path, kind="parquet", overwrite=overwrite
+        )
+
+    def to_ipc(self, path, *, stream=False, exact=False, overwrite=False):
+        files.export(
+            self.to_arrow(exact=exact),
+            path,
+            kind="stream" if stream else "file",
+            overwrite=overwrite,
+        )
 
     def to_pandas(self):
         import pandas as pd
