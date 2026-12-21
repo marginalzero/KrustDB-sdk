@@ -1,0 +1,138 @@
+"""Typed, synchronous q IPC. Only submit trusted q programs."""
+
+import re
+import struct
+from dataclasses import dataclass
+
+import pyarrow as pa
+
+from . import _native
+from ._native import QError as QError, UnknownOutcome as UnknownOutcome
+
+FRAME_BYTES = 8 * 1024 * 1024
+
+
+def _identifier(name):
+    if not isinstance(name, str) or not re.fullmatch(
+        r"[a-zA-Z][a-zA-Z0-9_]{0,127}", name
+    ):
+        raise ValueError("expected an unqualified table name")
+    return name
+
+
+@dataclass(frozen=True)
+class Value:
+    """Canonical little-endian q IPC body, without the frame header."""
+
+    raw: bytes
+
+    @property
+    def tag(self):
+        return struct.unpack_from("b", self.raw)[0]
+
+    @staticmethod
+    def long(n):
+        return Value(struct.pack("<bq", -7, n))
+
+    @staticmethod
+    def symbol(name):
+        data = name.encode() if isinstance(name, str) else bytes(name)
+        if b"\0" in data:
+            raise ValueError("NUL in symbol")
+        return Value(b"\xf5" + data + b"\0")
+
+    def as_long(self):
+        if self.tag != -7:
+            raise TypeError("expected q Long atom")
+        return struct.unpack("<q", self.raw[1:])[0]
+
+    def to_arrow(self, *, exact=False):
+        return pa.Table.from_batches([_native.batch(self.raw, exact)])
+
+    def reader(self, *, exact=False, batch_rows=65536):
+        return self.to_arrow(exact=exact).to_reader(max_chunksize=batch_rows)
+
+    def __arrow_c_stream__(self, requested_schema=None):
+        return self.reader().__arrow_c_stream__(requested_schema)
+
+
+@dataclass(frozen=True)
+class Schema:
+    table: str
+    template: Value
+
+    @property
+    def arrow(self):
+        return self.template.to_arrow().schema
+
+    @property
+    def fields(self):
+        return {f.name: int(f.metadata[b"q.tag"]) for f in self.arrow}
+
+    def encode(self, batch, *, exact=False):
+        return Value(_native.encode(batch, self.template.raw, exact))
+
+
+def _batch(source):
+    if isinstance(source, pa.RecordBatch):
+        return source
+    if isinstance(source, pa.Table):
+        if not source.num_rows:
+            return pa.RecordBatch.from_arrays(
+                [pa.array([], type=f.type) for f in source.schema], schema=source.schema
+            )
+        batches = source.combine_chunks().to_batches()
+        if len(batches) == 1:
+            return batches[0]
+    raise TypeError("expected a single Arrow table or batch")
+
+
+class Connection:
+    """One synchronous session. Use separate sessions for concurrent calls."""
+
+    def __init__(self, wire):
+        self._wire = wire
+
+    @property
+    def capability(self):
+        return self._wire.capability
+
+    def close(self):
+        """End this session and interrupt any wait. Server execution may continue."""
+        self._wire.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def q(self, source):
+        data = source.encode() if isinstance(source, str) else bytes(source)
+        return Value(self._wire.send(data, False))
+
+    def call(self, function, *args):
+        return Value(
+            self._wire.send(
+                _native.call(function.encode(), [v.raw for v in args]), True
+            )
+        )
+
+    def schema(self, table):
+        name = _identifier(table)
+        schema = Schema(name, self.q("0#" + name))
+        schema.fields
+        return schema
+
+    def insert(self, table, source, *, exact=False):
+        """Insert one bounded batch. No automatic replay on an unknown outcome."""
+        schema = self.schema(table)
+        value = schema.encode(_batch(source), exact=exact)
+        return self.call("insert", Value.symbol(table), value)
+
+
+def connect_ipc(
+    host="127.0.0.1", port=5010, *, timeout=30.0, tls=False, identity=b"krustdb"
+):
+    """Open an IPC session. Plain connections are restricted to loopback."""
+    return Connection(_native.Wire(host, port, timeout, tls, identity))

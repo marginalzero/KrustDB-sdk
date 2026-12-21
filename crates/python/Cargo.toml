@@ -1,0 +1,16 @@
+[package]
+name = "krustdb-python"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "_native"
+crate-type = ["cdylib"]
+
+[dependencies]
+krustdb-client = { path = "../krustdb-client", features = ["tls"] }
+krustdb-arrow = { path = "../krustdb-arrow" }
+pyo3 = { version = "0.25", features = ["abi3-py310", "extension-module"] }
+arrow-array = "56.2"
+arrow-pyarrow = "56.2"
