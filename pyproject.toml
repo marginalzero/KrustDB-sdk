@@ -13,3 +13,7 @@ dependencies = ["pyarrow>=17"]
 manifest-path = "crates/python/Cargo.toml"
 module-name = "krustdb._native"
 python-source = "python"
+
+[project.optional-dependencies]
+pandas = ["pandas>=2.2"]
+polars = ["polars>=1"]
