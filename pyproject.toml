@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "krustdb"
+version = "0.1.0"
+description = "Typed KrustDB IPC and Arrow interchange"
+requires-python = ">=3.10"
+dependencies = ["pyarrow>=17"]
+
+[tool.maturin]
+manifest-path = "crates/python/Cargo.toml"
+module-name = "krustdb._native"
+python-source = "python"
