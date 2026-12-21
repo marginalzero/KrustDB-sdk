@@ -234,3 +234,36 @@ impl<'a> Reader<'a> {
         })
     }
 }
+
+impl Value {
+    pub fn symbol(name: &[u8]) -> Result<Self, Error> {
+        if name.contains(&0) {
+            return Err(Error::Malformed);
+        }
+        if name.len() > LIMIT - 10 {
+            return Err(Error::Limit);
+        }
+        let mut b = vec![(-11i8) as u8];
+        b.extend(name);
+        b.push(0);
+        Self::decode(&b)
+    }
+
+    /// Build a typed application without rendering data as q source.
+    pub fn call(function: &[u8], args: &[Value]) -> Result<Self, Error> {
+        if function.is_empty() || args.is_empty() {
+            return Err(Error::Configuration);
+        }
+        let name = Self::symbol(function)?;
+        let mut b = vec![0, 0];
+        let count = u32::try_from(args.len() + 1).map_err(|_| Error::Limit)?;
+        b.extend(count.to_le_bytes());
+        for arg in std::iter::once(&name).chain(args) {
+            arg.append(&mut b);
+            if b.len() > LIMIT - 8 {
+                return Err(Error::Limit);
+            }
+        }
+        Self::decode(&b)
+    }
+}
