@@ -117,8 +117,21 @@ def _batch(source):
     raise TypeError("expected a single Arrow table or batch")
 
 
+from .ingest import IncompleteImport as IncompleteImport, plan_import, insert_batches  # noqa: E402
+
+
 class Connection:
     """One synchronous session. Use separate sessions for concurrent calls."""
+
+    plan_import = staticmethod(plan_import)
+    insert_batches = insert_batches
+
+    def import_parquet(self, path, *, table, **options):
+        """Check all rows before sending. Later failures carry a receipt."""
+        plan = self.plan_import(
+            path, target=self.schema(table), **options
+        ).require_compatible()
+        return self.insert_batches(table, plan.batches()).require_complete()
 
     def __init__(self, wire):
         self._wire = wire
