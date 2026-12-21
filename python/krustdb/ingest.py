@@ -8,15 +8,9 @@ from uuid import uuid4
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from . import (
-    FRAME_BYTES,
-    QError,
-    UnknownOutcome,
-    Value,
-    _identifier,
-    _native,
-    _normalize,
-)
+from . import _native
+from ._native import QError, UnknownOutcome
+from .values import FRAME_BYTES, Value, _identifier, _normalize
 
 
 @dataclass(frozen=True)
@@ -283,7 +277,7 @@ def insert_batches(
                 history.append(
                     BatchReceipt(key, group, start, stop, len(body) + 8, outcome)
                 )
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - retain progress even for a third-party iterator error
         error = exc.with_traceback(None)
     finally:
         iterator.close()
